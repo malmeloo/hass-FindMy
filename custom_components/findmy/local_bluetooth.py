@@ -134,7 +134,9 @@ def match_local_advertisement(
             detected_at,
             rssi,
         )
-    except IndexError, ValueError:
+    except IndexError, OverflowError, ValueError:
+        # FindMy.py 0.10.2 raises OverflowError when the key byte of a nearby or separated
+        # payload has bits above the low two set (malmeloo/FindMy.py#290).
         return None
 
     if isinstance(device, NearbyOfflineFindingDevice):
