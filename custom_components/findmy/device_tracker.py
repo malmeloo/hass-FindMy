@@ -103,9 +103,10 @@ class FindMyDeviceTracker(  # pyright: ignore [reportUninitializedInstanceVariab
         self._local_refresh_lock = asyncio.Lock()
         self._local_refresh_tasks: set[asyncio.Task[None]] = set()
         self._local_active = False
-        self._last_local_state_update = 0.0
-        self._last_alignment_update = 0.0
-        self._last_alignment_save = 0.0
+        # Never: monotonic() has no defined reference point (on Linux it is the host's boot).
+        self._last_local_state_update = float("-inf")
+        self._last_alignment_update = float("-inf")
+        self._last_alignment_save = float("-inf")
 
         # Define entity id
         # Set here instead of in a property because it needs a setter, so this is more convenient.
