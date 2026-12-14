@@ -21,7 +21,7 @@ from findmy import (
     UnauthorizedError,
 )
 
-from ._entity import account_name
+from ._entity import account_name, device_name
 from .const import signal_account_fetch
 
 if TYPE_CHECKING:
@@ -208,7 +208,9 @@ class FindMyCoordinator(DataUpdateCoordinator[FindMyLocationData | None]):
         self._log(account, CoordinatorLogEvent.FETCH_START)
 
         devices: list[FindMyDevice] = self.devices
-        _LOGGER.debug("Fetching reports for devices: %s", devices)
+        _LOGGER.debug(
+            "Fetching reports for devices: %s", ", ".join(device_name(d) for d in devices)
+        )
         success = False
         try:
             success = True
@@ -241,10 +243,15 @@ class FindMyCoordinator(DataUpdateCoordinator[FindMyLocationData | None]):
 
         data: FindMyLocationData = (self.data or {}).copy()
         for device, report in device_reports.items():
-            _LOGGER.debug("Got reports for device: %s - %s", device, report)
             if not isinstance(device, FindMyDevice):
                 _LOGGER.warning("Device not supported yet: %s", device)
                 continue
+            # The time of the report only: its position must not reach the log.
+            _LOGGER.debug(
+                "Got report for device %s: %s",
+                device_name(device),
+                report.timestamp if report else None,
+            )
 
             if report:
                 data[device] = report
