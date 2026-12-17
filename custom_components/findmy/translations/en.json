@@ -84,6 +84,7 @@
     },
     "error": {
       "invalid_auth": "Invalid username or password",
+      "local_provisioning_failed": "Local Anisette setup failed because the provisioning response was missing 'ptm'. Try again later. Your saved devices are unchanged.",
       "2fa_unavailable": "No available 2FA methods found. Please try another account",
       "2fa_invalid": "Error while validating 2FA code. Please try again",
       "invalid_dev": "Invalid device specified",
