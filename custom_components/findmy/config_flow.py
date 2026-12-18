@@ -236,6 +236,26 @@ class InitialSetupConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             data_schema=DATA_SCHEMA_ACC_LOGIN,
         )
 
+    async def _async_login(self, info: LoginFlowInput, anisette_url: str | None) -> str | None:
+        """Attempt sign-in once and return a form error for recoverable failures."""
+        if anisette_url is None:
+            anisette = LocalAnisetteProvider()
+        else:
+            anisette = RemoteAnisetteProvider(anisette_url)
+        self._account = AsyncAppleAccount(anisette=anisette)
+        try:
+            await self._account.login(info["email"], info["password"])
+        except InvalidCredentialsError:
+            return "invalid_auth"
+        except KeyError as err:
+            # Anisette 1.2.4 reads this field directly from the provisioning response.
+            if anisette_url is not None or err.args != ("ptm",):
+                raise
+            await self._account.close()
+            self._account = None
+            return "local_provisioning_failed"
+        return None
+
     async def async_step_acc_login(
         self,
         info: LoginFlowInput | None,
@@ -261,25 +281,20 @@ class InitialSetupConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         anisette_url = info.get("advanced_options", {}).get("anisette_url") or None
         _LOGGER.info("Using Anisette URL: %s", anisette_url or "<integrated>")
 
-        if anisette_url is None:
-            anisette = LocalAnisetteProvider()
-        else:
-            anisette = RemoteAnisetteProvider(anisette_url)
-        self._account = AsyncAppleAccount(anisette=anisette)
-
-        # Attempt login
         try:
-            await self._account.login(info["email"], info["password"])
-        except InvalidCredentialsError:
-            return self.async_show_form(
-                step_id="acc_login",
-                data_schema=DATA_SCHEMA_ACC_LOGIN,
-                errors={"base": "invalid_auth"},
-            )
+            error = await self._async_login(info, anisette_url)
         except UnhandledProtocolError:
             _LOGGER.exception("Unhandled protocol exception during login")
             return self.async_abort(reason="protocol_error")
 
+        if error is not None:
+            return self.async_show_form(
+                step_id="acc_login",
+                data_schema=DATA_SCHEMA_ACC_LOGIN,
+                errors={"base": error},
+            )
+
+        assert self._account is not None
         _LOGGER.debug("State after login: %s", self._account.login_state)
 
         if self._account.login_state == LoginState.REQUIRE_2FA:
@@ -472,28 +487,24 @@ class InitialSetupConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             "Re-authenticating %s (anisette: %s)", info["email"], anisette_url or "<integrated>"
         )
 
-        if anisette_url is None:
-            anisette = LocalAnisetteProvider()
-        else:
-            anisette = RemoteAnisetteProvider(anisette_url)
-        self._account = AsyncAppleAccount(anisette=anisette)
-
         try:
-            await self._account.login(info["email"], info["password"])
-        except InvalidCredentialsError:
+            error = await self._async_login(info, anisette_url)
+        except UnhandledProtocolError:
+            _LOGGER.exception("Unhandled protocol exception during re-authentication")
+            return self.async_abort(reason="protocol_error")
+
+        if error is not None:
             return self.async_show_form(
                 step_id="reauth_confirm",
                 data_schema=self.add_suggested_values_to_schema(
                     DATA_SCHEMA_ACC_LOGIN,
                     suggested,
                 ),
-                errors={"base": "invalid_auth"},
+                errors={"base": error},
                 description_placeholders={"account": suggested["email"]},
             )
-        except UnhandledProtocolError:
-            _LOGGER.exception("Unhandled protocol exception during re-authentication")
-            return self.async_abort(reason="protocol_error")
 
+        assert self._account is not None
         _LOGGER.debug("State after re-login: %s", self._account.login_state)
 
         if self._account.login_state == LoginState.REQUIRE_2FA:
