@@ -479,7 +479,11 @@ class FindMyDeviceTracker(  # pyright: ignore [reportUninitializedInstanceVariab
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
         self._last_location = (self._coordinator.data or {}).get(self._device)
-        _LOGGER.debug("Updated data from coordinator: %s", self._last_location)
+        _LOGGER.debug(
+            "Updated data from coordinator for %s: report of %s",
+            self.given_name,
+            self._last_location.timestamp if self._last_location else None,
+        )
 
         self.async_write_ha_state()
 

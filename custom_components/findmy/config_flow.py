@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import contextlib
 import logging
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Literal, TypedDict, cast, final, override
+from urllib.parse import urlsplit, urlunsplit
 
 import voluptuous as vol
 from homeassistant import config_entries
@@ -60,6 +62,42 @@ if TYPE_CHECKING:
 type AsyncSecondFactorMethod = AsyncSmsSecondFactor | AsyncTrustedDeviceSecondFactor
 
 _LOGGER = logging.getLogger(__name__)
+
+# Form fields whose values must never reach the log: users attach debug logs to issues.
+_SECRET_FIELDS = frozenset({"password", "private_key", "code"})
+_REDACTED = "**REDACTED**"
+
+
+def _redact_url(url: str) -> str:
+    """Drop the user name and password of a URL, such as an Anisette server's."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "<invalid URL>"
+    if not parts.netloc:
+        # Without "//" there is no host part to keep ("user:pass@host" parses "user" as
+        # the scheme); hide the whole value if it might carry credentials.
+        return _REDACTED if "@" in url else url
+    host = parts.netloc.rpartition("@")[2]
+    return urlunsplit(parts._replace(netloc=host))
+
+
+def _redact(info: Mapping[str, object] | None) -> dict[str, object] | None:
+    """Return a copy of form input that is safe to write to the debug log."""
+    if info is None:
+        return None
+    redacted: dict[str, object] = {}
+    for key, value in info.items():
+        if key in _SECRET_FIELDS:
+            redacted[key] = _REDACTED
+        elif key == "anisette_url" and isinstance(value, str):
+            redacted[key] = _redact_url(value)
+        elif isinstance(value, Mapping):
+            redacted[key] = _redact(cast("Mapping[str, object]", value))
+        else:
+            redacted[key] = value
+    return redacted
+
 
 DATA_SCHEMA_ACC_LOGIN = vol.Schema(
     {
@@ -211,7 +249,7 @@ class InitialSetupConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self,
         user_input: dict[str, Any] | None = None,
     ) -> config_entries.ConfigFlowResult:
-        _LOGGER.debug("%s Step: user - %s", self.__class__.__name__, user_input)
+        _LOGGER.debug("%s Step: user - %s", self.__class__.__name__, _redact(user_input))
 
         return self.async_show_menu(
             step_id="user",
@@ -229,7 +267,7 @@ class InitialSetupConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self,
         user_input: dict[str, Any] | None = None,
     ) -> config_entries.ConfigFlowResult:
-        _LOGGER.debug("%s Step: start_acc - %s", self.__class__.__name__, user_input)
+        _LOGGER.debug("%s Step: start_acc - %s", self.__class__.__name__, _redact(user_input))
 
         return self.async_show_form(
             step_id="acc_login",
@@ -243,7 +281,7 @@ class InitialSetupConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         _LOGGER.debug(
             "%s Step: acc_login - %s",
             self.__class__.__name__,
-            {**(info or {}), "password": "**REDACTED**"},
+            _redact(info),
         )
 
         if info is None:
@@ -259,7 +297,10 @@ class InitialSetupConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         _LOGGER.info("Logging into Apple account: %s", info["email"])
 
         anisette_url = info.get("advanced_options", {}).get("anisette_url") or None
-        _LOGGER.info("Using Anisette URL: %s", anisette_url or "<integrated>")
+        _LOGGER.info(
+            "Using Anisette URL: %s",
+            _redact_url(anisette_url) if anisette_url else "<integrated>",
+        )
 
         if anisette_url is None:
             anisette = LocalAnisetteProvider()
@@ -290,7 +331,7 @@ class InitialSetupConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self,
         info: dict[Any, Any] | None = None,
     ) -> config_entries.ConfigFlowResult:
-        _LOGGER.debug("%s Step: acc_2fa_prompt - %s", self.__class__.__name__, info)
+        _LOGGER.debug("%s Step: acc_2fa_prompt - %s", self.__class__.__name__, _redact(info))
 
         if self._account is None or self._account.login_state != LoginState.REQUIRE_2FA:
             _LOGGER.error("2FA step called but account configured incorrectly")
@@ -346,7 +387,7 @@ class InitialSetupConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self,
         info: dict[Any, Any] | None,
     ) -> config_entries.ConfigFlowResult:
-        _LOGGER.debug("%s Step: acc_2fa_request - %s", self.__class__.__name__, info)
+        _LOGGER.debug("%s Step: acc_2fa_request - %s", self.__class__.__name__, _redact(info))
 
         if info is None:
             _LOGGER.error("2FA requested but no method ID")
@@ -370,7 +411,7 @@ class InitialSetupConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self,
         info: MfaSubmitInput,
     ) -> config_entries.ConfigFlowResult:
-        _LOGGER.debug("%s Step: acc_2fa_submit - %s", self.__class__.__name__, info)
+        _LOGGER.debug("%s Step: acc_2fa_submit - %s", self.__class__.__name__, _redact(info))
 
         code = info.get("code")
         if not code:
@@ -400,7 +441,7 @@ class InitialSetupConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self,
         info: dict[Any, Any] | None = None,
     ) -> config_entries.ConfigFlowResult:
-        _LOGGER.debug("%s Step: acc_done - %s", self.__class__.__name__, info)
+        _LOGGER.debug("%s Step: acc_done - %s", self.__class__.__name__, _redact(info))
 
         if self._account is None:
             _LOGGER.error("No account configured")
@@ -449,7 +490,7 @@ class InitialSetupConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         _LOGGER.debug(
             "%s Step: reauth_confirm - %s",
             self.__class__.__name__,
-            {**(info or {}), "password": "**REDACTED**"},
+            _redact(info),
         )
 
         entry = self._reauth_entry
@@ -469,7 +510,9 @@ class InitialSetupConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         anisette_url = info.get("advanced_options", {}).get("anisette_url") or None
         _LOGGER.info(
-            "Re-authenticating %s (anisette: %s)", info["email"], anisette_url or "<integrated>"
+            "Re-authenticating %s (anisette: %s)",
+            info["email"],
+            _redact_url(anisette_url) if anisette_url else "<integrated>",
         )
 
         if anisette_url is None:
@@ -508,7 +551,7 @@ class InitialSetupConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self,
         info: dict[Any, Any] | None = None,
     ) -> config_entries.ConfigFlowResult:
-        _LOGGER.debug("%s Step: start_dev - %s", self.__class__.__name__, info)
+        _LOGGER.debug("%s Step: start_dev - %s", self.__class__.__name__, _redact(info))
 
         return self.async_show_form(
             step_id="dev_choose",
@@ -519,7 +562,7 @@ class InitialSetupConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self,
         info: DeviceTypeInput | None = None,
     ) -> config_entries.ConfigFlowResult:
-        _LOGGER.debug("%s Step: dev_choose - %s", self.__class__.__name__, info)
+        _LOGGER.debug("%s Step: dev_choose - %s", self.__class__.__name__, _redact(info))
 
         dev_type = (info or {}).get("device_type", None)
         if dev_type == "static":
@@ -548,7 +591,7 @@ class InitialSetupConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self,
         info: StaticDeviceInput | None = None,
     ) -> config_entries.ConfigFlowResult:
-        _LOGGER.debug("%s Step: dev_static - %s", self.__class__.__name__, info)
+        _LOGGER.debug("%s Step: dev_static - %s", self.__class__.__name__, _redact(info))
 
         if not info:
             return self.async_show_form(
@@ -584,7 +627,7 @@ class InitialSetupConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self,
         info: RollingDeviceInput | None = None,
     ) -> config_entries.ConfigFlowResult:
-        _LOGGER.debug("%s Step: dev_rolling_derived - %s", self.__class__.__name__, info)
+        _LOGGER.debug("%s Step: dev_rolling_derived - %s", self.__class__.__name__, _redact(info))
 
         if not info:
             return self.async_show_form(
@@ -623,7 +666,9 @@ class InitialSetupConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self,
         info: RollingDeviceInput | None = None,
     ) -> config_entries.ConfigFlowResult:
-        _LOGGER.debug("%s Step: dev_rolling_pre_generated - %s", self.__class__.__name__, info)
+        _LOGGER.debug(
+            "%s Step: dev_rolling_pre_generated - %s", self.__class__.__name__, _redact(info)
+        )
 
         if not info:
             return self.async_show_form(
